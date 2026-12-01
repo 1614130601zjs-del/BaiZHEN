@@ -397,10 +397,7 @@ async function load(): Promise<void> {
   }
 }
 
-onMounted(() => {
-  void load();
-  window.addEventListener('bbi:gallery-exit-selection', exitSelecting);
-});
+onMounted(load);
 
 /* —— 体积统计(⚠ 暂时禁用:load() 里的 measureSizes 调用已注释,理由见该处) —— */
 
@@ -552,43 +549,11 @@ function showMore(group: GalleryGroup): void {
 
 /* —— 多选操作 —— */
 
-/** 长按缩略图进入多选；长按的那张会立即加入选择。 */
+/**
+ * 选择模式。独立开关而非「长按进入」:图库的主用途是浏览,点图=放大必须是默认行为;
+ * 选择态下点图改为勾选,两种语义靠这个开关明确分开,不让用户在放大和勾选之间猜。
+ */
 const selecting = ref(false);
-const LONG_PRESS_MS = 430;
-const LONG_PRESS_MOVE_LIMIT = 10;
-let longPressTimer: ReturnType<typeof setTimeout> | undefined;
-let longPressOrigin: { x: number; y: number; image: GalleryImage } | undefined;
-let suppressNextThumbClick = false;
-
-function clearLongPress(): void {
-  if (longPressTimer) clearTimeout(longPressTimer);
-  longPressTimer = undefined;
-  longPressOrigin = undefined;
-}
-
-function onThumbPointerDown(image: GalleryImage, event: PointerEvent): void {
-  if (selecting.value || exporting.value || event.button !== 0) return;
-  clearLongPress();
-  longPressOrigin = { x: event.clientX, y: event.clientY, image };
-  longPressTimer = setTimeout(() => {
-    const target = longPressOrigin?.image;
-    if (!target || exporting.value) return;
-    selecting.value = true;
-    selected.value = new Set([target.key]);
-    exportStatus.value = '';
-    suppressNextThumbClick = true;
-    clearLongPress();
-  }, LONG_PRESS_MS);
-}
-
-function onThumbPointerMove(event: PointerEvent): void {
-  if (!longPressOrigin) return;
-  if (Math.abs(event.clientX - longPressOrigin.x) + Math.abs(event.clientY - longPressOrigin.y) > LONG_PRESS_MOVE_LIMIT) clearLongPress();
-}
-
-function onThumbPointerEnd(): void {
-  clearLongPress();
-}
 /** 已勾选的图(归一化路径 key,跨分组唯一)。 */
 const selected = ref(new Set<string>());
 const deleting = ref(false);
@@ -597,10 +562,7 @@ const exportPhase = ref<'picking' | 'writing' | ''>('');
 const exportStatus = ref('');
 let exportController: AbortController | undefined;
 const exporting = computed(() => Boolean(exportPhase.value));
-onBeforeUnmount(() => {
-  exportController?.abort();
-  window.removeEventListener('bbi:gallery-exit-selection', exitSelecting);
-});
+onBeforeUnmount(() => exportController?.abort());
 
 const selectedCount = computed(() => selected.value.size);
 
@@ -608,11 +570,12 @@ function selectedImages(): GalleryImage[] {
   return groups.value.flatMap(group => group.images).filter(image => selected.value.has(image.key));
 }
 
-function exitSelecting(): void {
+function toggleSelecting(): void {
   if (exporting.value) return;
-  selecting.value = false;
-  selected.value = new Set();
+  selecting.value = !selecting.value;
   exportStatus.value = '';
+  // 退出选择态一律清空:留着选中项,下次进来会对着一批不记得为何选中的图按删除
+  if (!selecting.value) selected.value = new Set();
 }
 
 function toggleSelected(image: GalleryImage): void {
@@ -646,10 +609,6 @@ function toggleGroup(group: GalleryGroup): void {
 
 /** 点图:选择态勾选,否则放大。 */
 function onThumbClick(image: GalleryImage): void {
-  if (suppressNextThumbClick) {
-    suppressNextThumbClick = false;
-    return;
-  }
   if (selecting.value) toggleSelected(image);
   else void open(image);
 }
@@ -760,9 +719,8 @@ async function deleteSelected(): Promise<void> {
     }
 
     if (done.size) { let nextAlbums = galleryAlbums.value; for (const key of done) nextAlbums = removeGalleryImageFromAllAlbums(nextAlbums, key); persistAlbums(nextAlbums); }
-    // 删除操作结束后清空已选数量；失败的图片仍留在图库中，可重新长按选择。
-    selected.value = new Set();
-    selecting.value = false;
+    selected.value = new Set([...selected.value].filter(key => !done.has(key)));
+    if (!selected.value.size) selecting.value = false;
 
     if (failed) toastr.error(`${failed} 张删除失败，详情见控制台`, '柏宝绘');
     else toastr.success(`已删除 ${done.size} 张图片`, '柏宝绘');
@@ -809,6 +767,17 @@ async function open(image: GalleryImage): Promise<void> {
     <!-- 工具条:只搜角色名(文件名是哈希,搜了没意义) -->
     <div class="gal-toolbar">
       <input v-model="query" class="bbi-input gal-search" placeholder="搜索角色名" />
+      <button
+        class="bbi-btn bbi-btn-sm gal-select-toggle"
+        :class="{ 'is-on': selecting }"
+        type="button"
+        :disabled="!groups.length || exporting"
+        :title="selecting ? '退出选择' : '选择图片以批量导出或删除'"
+        @click="toggleSelecting"
+      >
+        <Icon :name="selecting ? 'close' : 'checklist'" />
+        {{ selecting ? '退出选择' : '选择' }}
+      </button>
       <span class="gal-count">
         {{ groups.length }} 位角色 · {{ totalImages }} 张<template v-if="totalSizeText">
           · {{ totalSizeText }}<span v-if="measuring" class="gal-measuring">+</span>
@@ -861,7 +830,7 @@ async function open(image: GalleryImage): Promise<void> {
         <p v-if="!albumImages.length" class="gal-state-inline">此相册为空，或图片文件已不存在。</p>
         <ul v-else class="gal-grid" :class="{ 'gal-album-spread-grid': albumLayout === 'spread', 'gal-album-flip-grid': albumLayout === 'flip' }">
           <li v-for="image in albumVisibleImages" :key="image.key" class="gal-cell">
-            <button class="gal-thumb" :class="{ 'is-selectable': selecting, 'is-selected': selecting && selected.has(image.key) }" type="button" :disabled="exporting" @pointerdown="onThumbPointerDown(image, $event)" @pointermove="onThumbPointerMove" @pointerup="onThumbPointerEnd" @pointercancel="onThumbPointerEnd" @click="onThumbClick(image)">
+            <button class="gal-thumb" :class="{ 'is-selectable': selecting, 'is-selected': selecting && selected.has(image.key) }" type="button" :disabled="exporting" @click="onThumbClick(image)">
               <img class="gal-img" :src="image.src" :alt="image.file" loading="lazy"><span v-if="selecting" class="gal-check"><Icon v-if="selected.has(image.key)" name="check" :size="13" /></span>
             </button>
           </li>
@@ -997,10 +966,6 @@ async function open(image: GalleryImage): Promise<void> {
                     :title="selecting ? image.file : `放大 ${image.file}`"
                     :aria-pressed="selecting ? selected.has(image.key) : undefined"
                     :disabled="exporting"
-                    @pointerdown="onThumbPointerDown(image, $event)"
-                    @pointermove="onThumbPointerMove"
-                    @pointerup="onThumbPointerEnd"
-                    @pointercancel="onThumbPointerEnd"
                     @click="onThumbClick(image)"
                   >
                     <img class="gal-img" :src="image.src" :alt="`${group.name} 的生成图`" loading="lazy" />
@@ -1106,6 +1071,16 @@ async function open(image: GalleryImage): Promise<void> {
 .gal-measuring {
   margin-left: 1px;
   opacity: 0.6;
+}
+
+/* 选择模式开关。开启时用主色实心,与「正在选」的状态对齐。 */
+.gal-select-toggle {
+  flex: 0 0 auto;
+}
+.gal-select-toggle.is-on {
+  border-color: var(--bbi-accent);
+  color: var(--bbi-accent);
+  background: var(--bbi-surface-2);
 }
 
 .gal-warn {

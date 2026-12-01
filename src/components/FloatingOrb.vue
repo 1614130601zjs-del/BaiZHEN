@@ -143,9 +143,8 @@ function onUp(e: PointerEvent) {
   activePointer = null;
 
   if (moved < CLICK_SLOP) {
-    // 图库多选期间点击悬浮球：直接结束多选，不打开菜单。
-    if (ui.open && ui.activePage === 'gallery') window.dispatchEvent(new Event('bbi:gallery-exit-selection'));
-    else openPanel();
+    // 视为点击 → 打开柏宝绘(贴边态保持)
+    openPanel();
     return;
   }
 
@@ -163,8 +162,7 @@ function onUp(e: PointerEvent) {
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault();
-    if (ui.open && ui.activePage === 'gallery') window.dispatchEvent(new Event('bbi:gallery-exit-selection'));
-    else openPanel();
+    openPanel();
   }
 }
 
