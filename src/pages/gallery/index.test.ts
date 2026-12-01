@@ -116,6 +116,13 @@ async function click(target: TestNode): Promise<void> {
   await nextTick();
 }
 
+async function longPress(target: TestNode): Promise<void> {
+  (target.props.onPointerdown as (event: unknown) => void)({ clientX: 10, clientY: 10, button: 0 });
+  await new Promise(resolve => setTimeout(resolve, 450));
+  (target.props.onPointerup as () => void)();
+  await nextTick();
+}
+
 async function change(target: TestNode): Promise<void> {
   (target.props.onChange as () => void)();
   await nextTick();
@@ -310,8 +317,10 @@ describe('gallery multi-select delete', () => {
   /** 进入选择态并展开 Alpha。 */
   async function selectMode(): Promise<TestNode> {
     const root = await mount();
-    await click(find(root, '.gal-select-toggle')[0]);
     await click(find(root, '.gal-fold-trigger')[0]);
+    await longPress(find(root, '.gal-thumb')[0]);
+    await click(find(root, '.gal-thumb')[0]);
+    await click(find(root, '.gal-thumb')[0]);
     return root;
   }
 
@@ -323,7 +332,7 @@ describe('gallery multi-select delete', () => {
     await flush();
     expect(vi.mocked(openLightbox)).toHaveBeenCalledTimes(1);
 
-    await click(find(root, '.gal-select-toggle')[0]);
+    await longPress(find(root, '.gal-thumb')[0]);
     await click(find(root, '.gal-thumb')[0]);
     await flush();
     // 选择态下点图只勾选,不再放大
@@ -404,18 +413,16 @@ describe('gallery multi-select delete', () => {
     expect(find(root, '.gal-badge').map(text)).toEqual(['52', '5']);
     expect(isImageMissing(`user/images/${alpha}/image-0.png`)).toBe(true);
     expect(isImageMissing(`user/images/${alpha}/image-1.png`)).toBe(false);
-    expect(text(find(root, '.gal-actionbar-count')[0])).toContain('1');
+    expect(find(root, '.gal-actionbar')).toHaveLength(0);
     expect(toastr.error).toHaveBeenCalled();
     expect(toastr.success).not.toHaveBeenCalled();
   });
 
-  it('drops the selection when leaving selection mode', async () => {
+  it('ends selection when the floating-orb event is received', async () => {
     const root = await selectMode();
-    await click(find(root, '.gal-thumb')[0]);
-    await click(find(root, '.gal-select-toggle')[0]);
-    await click(find(root, '.gal-select-toggle')[0]);
-    // 留着上次的选中项,下次进来会对着一批不记得为何选中的图按删除
-    expect(text(find(root, '.gal-actionbar-count')[0])).toContain('0');
+    window.dispatchEvent(new Event('bbi:gallery-exit-selection'));
+    await nextTick();
+    expect(find(root, '.gal-actionbar')).toHaveLength(0);
     expect(find(root, '.gal-thumb')[0].props.class).not.toContain('is-selected');
   });
 
@@ -423,7 +430,8 @@ describe('gallery multi-select delete', () => {
     // 呼出它的「选择」钮在工具条里。操作条若摆在列表末尾,角色多时按下去屏幕上什么都不动,
     // 像没生效;吸顶则一按就看见。这条锁的是顺序——CSS 的 sticky 单测看不见,但 DOM 顺序看得见。
     const root = await mount();
-    await click(find(root, '.gal-select-toggle')[0]);
+    await click(find(root, '.gal-fold-trigger')[0]);
+    await longPress(find(root, '.gal-thumb')[0]);
     const page = find(root, '.bbi-page')[0];
     const order = page.children.map(child => String(child.props.class ?? ''));
     expect(order.findIndex(cls => cls.includes('gal-actionbar')))
@@ -442,7 +450,9 @@ describe('gallery directory export', () => {
 
   async function selectAlpha(): Promise<TestNode> {
     const root = await mount();
-    await click(find(root, '.gal-select-toggle')[0]);
+    await click(find(root, '.gal-fold-trigger')[0]);
+    await longPress(find(root, '.gal-thumb')[0]);
+    await click(find(root, '.gal-thumb')[0]);
     await change(find(root, '.gal-group-check')[0].children[0]);
     return root;
   }
